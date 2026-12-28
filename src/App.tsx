@@ -71,6 +71,8 @@ export default function App() {
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const dragRef = useRef<{ pointerId: number; x: number; y: number } | null>(null)
+  const compareDragRef = useRef<number | null>(null)
+  const previewFrameRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -182,6 +184,28 @@ export default function App() {
 
   const endCropDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (dragRef.current?.pointerId === event.pointerId) dragRef.current = null
+  }
+
+  const moveCompareTo = (clientX: number) => {
+    const bounds = previewFrameRef.current?.getBoundingClientRect()
+    if (!bounds || bounds.width <= 0) return
+    const leftPercent = Math.min(100, Math.max(0, ((clientX - bounds.left) / bounds.width) * 100))
+    setCompare(100 - leftPercent)
+  }
+
+  const startCompareDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    compareDragRef.current = event.pointerId
+    moveCompareTo(event.clientX)
+  }
+
+  const continueCompareDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (compareDragRef.current === event.pointerId) moveCompareTo(event.clientX)
+  }
+
+  const endCompareDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (compareDragRef.current === event.pointerId) compareDragRef.current = null
   }
 
   const loadFiles = useCallback(async (files: FileList | File[]) => {
@@ -386,6 +410,7 @@ export default function App() {
             )}
             {printPreview ? (
               <div
+                ref={previewFrameRef}
                 className={activeTab === 'crop' ? 'preview-frame crop-active' : 'preview-frame'}
                 style={{ aspectRatio: orientation === 'portrait' ? '2 / 3' : '3 / 2' }}
                 title={activeTab === 'crop' ? 'Перетащите фото, чтобы изменить кадр' : undefined}
@@ -419,7 +444,28 @@ export default function App() {
                     style={{ clipPath: `inset(0 ${compare}% 0 0)` }}
                   />
                 )}
-                {originalPrintPreview && <div className="compare-divider" style={{ left: `${100 - compare}%` }} />}
+                {originalPrintPreview && (
+                  <button
+                    type="button"
+                    className="compare-divider"
+                    role="slider"
+                    aria-label="Разделитель сравнения До и После"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={Math.round(100 - compare)}
+                    aria-orientation="horizontal"
+                    style={{ left: `${100 - compare}%` }}
+                    onPointerDown={startCompareDrag}
+                    onPointerMove={continueCompareDrag}
+                    onPointerUp={endCompareDrag}
+                    onPointerCancel={endCompareDrag}
+                    onDoubleClick={() => setCompare(50)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'ArrowLeft') setCompare((value) => Math.min(100, value + 2))
+                      if (event.key === 'ArrowRight') setCompare((value) => Math.max(0, value - 2))
+                    }}
+                  />
+                )}
                 {activeTab === 'crop' && <div className="crop-grid"><i /><i /><i /><i /></div>}
                 <div className="before-label">ПОСЛЕ</div>
                 {originalPrintPreview && <div className="after-label">ДО</div>}
