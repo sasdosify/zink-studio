@@ -1,0 +1,361 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Aperture, ChevronDown, Download, History, ImagePlus, Info, Languages,
+  Maximize2, Moon, RotateCcw, RotateCw, SlidersHorizontal, Sun, Undo2, Redo2,
+  Upload, ZoomIn, ZoomOut, Crop, Palette, Printer, Share2, Layers3,
+} from 'lucide-react'
+import JSZip from 'jszip'
+import {
+  applyPreset, cropCanvas, defaultAdjustments, downloadCanvas, histogram,
+  presets, processImage, type Adjustments,
+} from './processing'
+
+type QueueItem = { id: string; name: string; canvas: HTMLCanvasElement; adjustments: Adjustments }
+
+const controlGroups: Array<{ title: string; controls: Array<[keyof Adjustments, string, number, number, number]> }> = [
+  { title: 'Базовая коррекция', controls: [
+    ['exposure', 'Экспозиция', -2, 2, 0.01], ['brightness', 'Яркость', -100, 100, 1],
+    ['contrast', 'Контрастность', -50, 50, 1], ['gamma', 'Гамма', 0.2, 2.2, 0.01],
+  ] },
+  { title: 'Цвет', controls: [
+    ['saturation', 'Насыщенность', -100, 100, 1], ['vibrance', 'Vibrance', -100, 100, 1],
+    ['temperature', 'Температура', -100, 100, 1], ['tint', 'Оттенок', -100, 100, 1],
+  ] },
+  { title: 'Тональный диапазон', controls: [
+    ['highlights', 'Света', -100, 100, 1], ['shadows', 'Тени', -100, 100, 1],
+    ['whites', 'Точки белого', -100, 100, 1], ['blacks', 'Точки чёрного', -100, 100, 1],
+  ] },
+  { title: 'Детализация и ZINK', controls: [
+    ['sharpness', 'Резкость', 0, 100, 1], ['zink', 'Интенсивность профиля', 0, 100, 1],
+  ] },
+]
+
+function appIcon(name: string) {
+  return name === 'zink' ? <Aperture size={17} /> : <Palette size={17} />
+}
+
+export default function App() {
+  const [language, setLanguage] = useState<'ru' | 'en'>('ru')
+  const [theme, setTheme] = useState<'dark' | 'light'>('dark')
+  const [activeTab, setActiveTab] = useState<'edit' | 'crop' | 'calibration' | 'batch'>('edit')
+  const [preset, setPreset] = useState('Natural')
+  const [adjustments, setAdjustments] = useState<Adjustments>(defaultAdjustments)
+  const [source, setSource] = useState<HTMLCanvasElement | null>(null)
+  const [preview, setPreview] = useState<HTMLCanvasElement | null>(null)
+  const [queue, setQueue] = useState<QueueItem[]>([])
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [history, setHistory] = useState<Adjustments[]>([defaultAdjustments])
+  const [historyIndex, setHistoryIndex] = useState(0)
+  const [zoom, setZoom] = useState(1)
+  const [orientation, setOrientation] = useState<'portrait' | 'landscape'>('portrait')
+  const [compare, setCompare] = useState(65)
+  const [quality, setQuality] = useState(92)
+  const [format, setFormat] = useState<'jpeg' | 'png'>('jpeg')
+  const [profileName, setProfileName] = useState('Xiaomi ZINK · Approximate')
+  const [calibrationMode, setCalibrationMode] = useState('standard')
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+  }, [theme])
+
+  useEffect(() => {
+    if (!source) return
+    const max = window.innerWidth < 800 ? 900 : 1400
+    const scale = Math.min(1, max / Math.max(source.width, source.height))
+    const timeout = window.setTimeout(() => {
+      setPreview(processImage(source, adjustments, Math.round(source.width * scale), Math.round(source.height * scale)))
+    }, 90)
+    return () => window.clearTimeout(timeout)
+  }, [source, adjustments])
+
+  const histogramData = useMemo(() => preview ? histogram(preview) : new Array(256).fill(0), [preview])
+
+  const commitAdjustments = useCallback((next: Adjustments) => {
+    setAdjustments(next)
+    setHistory((old) => [...old.slice(0, historyIndex + 1), next])
+    setHistoryIndex((index) => index + 1)
+  }, [historyIndex])
+
+  const updateAdjustment = (key: keyof Adjustments, value: number) => {
+    commitAdjustments({ ...adjustments, [key]: value })
+  }
+
+  const choosePreset = (name: string) => {
+    setPreset(name)
+    commitAdjustments(applyPreset(adjustments, presets[name]))
+  }
+
+  const undo = () => {
+    if (historyIndex <= 0) return
+    const index = historyIndex - 1
+    setHistoryIndex(index)
+    setAdjustments(history[index])
+  }
+
+  const redo = () => {
+    if (historyIndex >= history.length - 1) return
+    const index = historyIndex + 1
+    setHistoryIndex(index)
+    setAdjustments(history[index])
+  }
+
+  const reset = () => {
+    setPreset('Custom')
+    commitAdjustments(defaultAdjustments)
+  }
+
+  const loadFiles = useCallback(async (files: FileList | File[]) => {
+    const items: QueueItem[] = []
+    for (const file of Array.from(files)) {
+      if (!file.type.startsWith('image/')) continue
+      const url = URL.createObjectURL(file)
+      const image = new Image()
+      await new Promise<void>((resolve, reject) => {
+        image.onload = () => resolve()
+        image.onerror = () => reject(new Error(`Не удалось открыть ${file.name}`))
+        image.src = url
+      })
+      const canvas = document.createElement('canvas')
+      canvas.width = image.naturalWidth
+      canvas.height = image.naturalHeight
+      const ctx = canvas.getContext('2d')
+      ctx?.drawImage(image, 0, 0)
+      URL.revokeObjectURL(url)
+      const item = { id: crypto.randomUUID(), name: file.name, canvas, adjustments: { ...adjustments } }
+      items.push(item)
+    }
+    if (!items.length) return
+    setQueue((old) => [...old, ...items])
+    setSelectedId(items[0].id)
+    setSource(items[0].canvas)
+  }, [adjustments])
+
+  const exportOne = () => {
+    if (!preview) return
+    const output = cropCanvas(preview, zoom, 0, 0, orientation)
+    downloadCanvas(output, `zink-studio-${Date.now()}.${format === 'jpeg' ? 'jpg' : 'png'}`, format === 'jpeg')
+  }
+
+  const exportFullResolution = () => {
+    if (!source) return
+    const processed = processImage(source, adjustments)
+    const output = cropCanvas(processed, zoom, 0, 0, orientation)
+    downloadCanvas(output, `zink-studio-print-${Date.now()}.${format === 'jpeg' ? 'jpg' : 'png'}`, format === 'jpeg')
+  }
+
+  const exportZip = async () => {
+    if (!queue.length) return
+    const zip = new JSZip()
+    for (const item of queue) {
+      const processed = processImage(item.canvas, item.adjustments)
+      const output = cropCanvas(processed, 1, 0, 0, orientation)
+      const blob = await new Promise<Blob>((resolve) => output.toBlob((b) => resolve(b ?? new Blob()), 'image/jpeg', quality / 100))
+      zip.file(`${item.name.replace(/\.[^.]+$/, '')}-zink.jpg`, blob)
+    }
+    const blob = await zip.generateAsync({ type: 'blob' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'zink-studio-batch.zip'
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const share = async () => {
+    if (!preview) return
+    const output = cropCanvas(preview, zoom, 0, 0, orientation)
+    const blob = await new Promise<Blob>((resolve) => output.toBlob((b) => resolve(b ?? new Blob()), 'image/jpeg', quality / 100))
+    const file = new File([blob], 'zink-studio.jpg', { type: 'image/jpeg' })
+    if (navigator.share && navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file], title: 'ZINK Studio' })
+    } else {
+      downloadCanvas(output, 'zink-studio.jpg', true)
+    }
+  }
+
+  const histogramBars = useMemo(() => {
+    const max = Math.max(...histogramData, 1)
+    return histogramData.map((value, i) => ({
+      i,
+      h: Math.max(1, (value / max) * 70),
+    }))
+  }, [histogramData])
+
+  const effectivePpi = source
+    ? Math.round(Math.min(source.width / (orientation === 'portrait' ? 50.8 : 76.2) * 25.4,
+      source.height / (orientation === 'portrait' ? 76.2 : 50.8) * 25.4))
+    : 0
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="brand"><span className="brand-mark"><Aperture size={19} /></span><span>ZINK Studio</span></div>
+        <div className="top-actions">
+          <button className="icon-button" onClick={undo} title="Undo"><Undo2 size={17} /></button>
+          <button className="icon-button" onClick={redo} title="Redo"><Redo2 size={17} /></button>
+          <div className="divider" />
+          <button className="icon-button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} title="Theme">
+            {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+          </button>
+          <button className="icon-button" onClick={() => setLanguage(language === 'ru' ? 'en' : 'ru')} title="Language"><Languages size={17} /></button>
+          <button className="primary-button" onClick={exportFullResolution}><Download size={16} /> Экспорт</button>
+        </div>
+      </header>
+
+      <aside className="left-panel">
+        <button className="import-button" onClick={() => fileRef.current?.click()}><Upload size={16} /> Импортировать</button>
+        <input ref={fileRef} className="hidden" type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif,image/tiff" multiple onChange={(e) => e.target.files && loadFiles(e.target.files)} />
+
+        <div className="panel-section">
+          <p className="section-label">Пресет</p>
+          <div className="preset-list">
+            {Object.keys(presets).map((name) => (
+              <button key={name} className={preset === name ? 'preset active' : 'preset'} onClick={() => choosePreset(name)}>
+                {appIcon(name === 'High Detail' || name === 'Landscape' ? 'zink' : 'preset')}<span>{name}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="panel-section profile-block">
+          <p className="section-label">Профиль принтера</p>
+          <button className="select-row"><Printer size={16} /><span><b>Xiaomi ZINK</b><small>{profileName}</small></span><ChevronDown size={15} /></button>
+        </div>
+
+        {queue.length > 0 && (
+          <div className="panel-section queue">
+            <p className="section-label">Очередь · {queue.length}</p>
+            {queue.map((item) => (
+              <button key={item.id} className={selectedId === item.id ? 'queue-item active' : 'queue-item'} onClick={() => { setSelectedId(item.id); setSource(item.canvas); setAdjustments(item.adjustments) }}>
+                <span className="queue-thumb" /> <span>{item.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </aside>
+
+      <main className="workspace">
+        <nav className="workspace-tabs">
+          {([
+            ['edit', 'Редактирование', SlidersHorizontal],
+            ['crop', 'Кадрирование', Crop],
+            ['calibration', 'Калибровка', Palette],
+            ['batch', 'Пакет', Layers3],
+          ] as const).map(([tab, label, Icon]) => (
+            <button key={tab} className={activeTab === tab ? 'active' : ''} onClick={() => setActiveTab(tab)}><Icon size={15} />{label}</button>
+          ))}
+        </nav>
+
+        {activeTab === 'batch' ? (
+          <section className="batch-view">
+            <div className="batch-head"><h2>Пакетная обработка</h2><button className="primary-button" onClick={exportZip}>Экспорт ZIP</button></div>
+            {queue.length === 0 ? <div className="empty-state"><Layers3 /><p>Загрузите несколько фотографий для пакетной обработки</p><button className="import-button" onClick={() => fileRef.current?.click()}>Добавить файлы</button></div> :
+              <div className="batch-grid">{queue.map((item) => <div className="batch-card" key={item.id}><div className="batch-thumb" /><b>{item.name}</b><span>{item.canvas.width} × {item.canvas.height}</span></div>)}</div>}
+          </section>
+        ) : activeTab === 'calibration' ? (
+          <section className="calibration-view">
+            <div className="calibration-head"><span className="step-number">1</span><div><h2>Мастер калибровки</h2><p>Создайте и распечатайте таблицу образцов через Xiaomi Home</p></div></div>
+            <div className="calibration-card">
+              <label>Режим</label>
+              <div className="segmented">
+                {[
+                  ['quick', 'Быстрый · 24'],
+                  ['standard', 'Стандартный · 64'],
+                  ['extended', 'Расширенный · 192'],
+                ].map(([value, label]) => <button key={value} className={calibrationMode === value ? 'active' : ''} onClick={() => setCalibrationMode(value)}>{label}</button>)}
+              </div>
+              <button className="primary-button" onClick={() => window.print()}>Скачать тестовую таблицу</button>
+            </div>
+            <div className="calibration-note"><Info size={16} /><span>Профиль является приблизительным до реальных измерений. Камера телефона без калибровки не заменяет сканер или колориметр.</span></div>
+          </section>
+        ) : (
+          <section className="preview-stage">
+            {preview ? (
+              <div className="preview-frame" style={{ aspectRatio: orientation === 'portrait' ? '2 / 3' : '3 / 2' }}>
+                <canvas
+                  ref={(node) => {
+                    if (node) {
+                      const ctx = node.getContext('2d')
+                      node.width = preview.width
+                      node.height = preview.height
+                      ctx?.drawImage(preview, 0, 0)
+                    }
+                  }}
+                  className="preview-canvas"
+                />
+                {activeTab === 'crop' && <div className="crop-grid"><i /><i /><i /><i /></div>}
+                <div className="before-label">ПОСЛЕ</div>
+              </div>
+            ) : (
+              <div className="empty-preview">
+                <div className="empty-icon"><ImagePlus size={32} /></div>
+                <h2>Добавьте фотографию</h2>
+                <p>JPEG, PNG, WebP, HEIC, AVIF, TIFF</p>
+                <button className="primary-button" onClick={() => fileRef.current?.click()}><Upload size={16} /> Выбрать фото</button>
+              </div>
+            )}
+            {preview && activeTab === 'edit' && (
+              <div className="compare">
+                <span>До</span><input aria-label="Сравнение" type="range" min="0" max="100" value={compare} onChange={(e) => setCompare(Number(e.target.value))} /><span>После</span>
+              </div>
+            )}
+            {preview && activeTab === 'crop' && (
+              <div className="crop-controls">
+                <button className={orientation === 'portrait' ? 'active' : ''} onClick={() => setOrientation('portrait')}>2 × 3</button>
+                <button className={orientation === 'landscape' ? 'active' : ''} onClick={() => setOrientation('landscape')}>3 × 2</button>
+                <button onClick={() => setZoom(Math.max(1, zoom - 0.1))}><ZoomOut size={16} /></button>
+                <input aria-label="Масштаб кадрирования" type="range" min="1" max="2.5" step="0.05" value={zoom} onChange={(e) => setZoom(Number(e.target.value))} />
+                <button onClick={() => setZoom(Math.min(2.5, zoom + 0.1))}><ZoomIn size={16} /></button>
+                <button onClick={() => setOrientation(orientation === 'portrait' ? 'landscape' : 'portrait')}><RotateCw size={16} /></button>
+              </div>
+            )}
+          </section>
+        )}
+      </main>
+
+      <aside className="right-panel">
+        {activeTab === 'calibration' ? (
+          <div className="right-scroll">
+            <div className="panel-section"><p className="section-label">Состояние профиля</p><div className="metric-card"><b>Некалиброванный</b><span>Приблизительная эвристика ZINK</span></div></div>
+          </div>
+        ) : (
+          <div className="right-scroll">
+            <div className="histogram-section">
+              <div className="histogram-head"><p className="section-label">Гистограмма RGB</p><span>{source ? `${source.width} × ${source.height}` : '—'}</span></div>
+              <div className="histogram">{histogramBars.filter((_, i) => i % 2 === 0).map(({ i, h }) => <i key={i} style={{ height: `${h}%` }} />)}</div>
+            </div>
+            {controlGroups.map((group) => (
+              <div className="control-group" key={group.title}>
+                <div className="control-head"><p className="section-label">{group.title}</p><button onClick={() => reset()} title="Сбросить группу"><RotateCcw size={13} /></button></div>
+                {group.controls.map(([key, label, min, max, step]) => (
+                  <div className="control" key={key}>
+                    <div className="control-label"><span>{label}</span><input type="number" min={min} max={max} step={step} value={Number(adjustments[key].toFixed(2))} onChange={(e) => updateAdjustment(key, Number(e.target.value))} /></div>
+                    <input type="range" min={min} max={max} step={step} value={adjustments[key]} onChange={(e) => updateAdjustment(key, Number(e.target.value))} />
+                  </div>
+                ))}
+              </div>
+            ))}
+            <div className="control-group export-group">
+              <p className="section-label">Экспорт</p>
+              <div className="export-options">
+                <label>Формат<select value={format} onChange={(e) => setFormat(e.target.value as 'jpeg' | 'png')}><option value="jpeg">JPEG</option><option value="png">PNG</option></select></label>
+                <label>Качество<input type="number" min="50" max="100" value={quality} onChange={(e) => setQuality(Number(e.target.value))} /></label>
+              </div>
+              <button className="primary-button full" onClick={exportOne}><Download size={15} /> Экспортировать</button>
+              <button className="secondary-button full" onClick={share}><Share2 size={15} /> Поделиться</button>
+            </div>
+          </div>
+        )}
+      </aside>
+
+      <footer className="statusbar">
+        <span><b>{source ? `${source.width} × ${source.height}` : 'Нет изображения'}</b></span>
+        <span>50,8 × 76,2 мм</span>
+        <span>{effectivePpi ? `${effectivePpi} эффективный PPI` : '— PPI'}</span>
+        <span className="status-profile"><i />{profileName}</span>
+        <span className="memory-status"><b>Local only</b></span>
+      </footer>
+    </div>
+  )
+}

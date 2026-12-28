@@ -1,2 +1,52 @@
-# zink-studio
-ZINK Studio — локальная подготовка фотографий для Xiaomi ZINK
+# ZINK Studio
+
+ZINK Studio is a local-first photo preparation tool for 2 × 3 inch ZINK printers, with a current focus on Xiaomi/Mijia-compatible printing workflows.
+
+The app runs entirely in the browser. Photos, adjustments and profiles are not uploaded to a backend.
+
+## Features
+
+- Local image import and JPEG/PNG export
+- Presets and basic tone, color and ZINK optimization controls
+- 2 × 3 portrait and 3 × 2 landscape crop modes
+- Before/after preview and image histogram
+- Batch queue and ZIP export
+- Approximate calibration workflow
+- PWA/offline support
+- Desktop and mobile layouts
+
+## Run locally
+
+```bash
+npm install
+npm run dev
+```
+
+Open the URL printed by Vite.
+
+## Build
+
+```bash
+npm run build
+npm test
+```
+
+The production build is written to `dist/`.
+
+## Deploy to GitHub Pages
+
+The repository includes a GitHub Actions workflow that builds and publishes `dist/`. The Vite base path is `/zink-studio/`.
+
+## Printer specifications
+
+The app distinguishes physical print size, PPI and DPI. It does not claim a laboratory-calibrated printer gamut.
+
+The user-visible export presets are practical compatibility targets, not a substitute for device calibration. The default approximate profile is explicitly labeled as uncalibrated.
+
+Useful source areas:
+
+- Xiaomi/Mijia product pages and user manuals
+- ZINK product and paper documentation
+- The USB/transfer/export behavior of Xiaomi Home on the target mobile platform
+
+Before using a 313/400 DPI or physical-size claim in a deployed release, confirm the exact printer model and its official specifications.
