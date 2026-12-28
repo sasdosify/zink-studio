@@ -61,7 +61,7 @@ export default function App() {
   const [zoom, setZoom] = useState(1)
   const [orientation, setOrientation] = useState<'portrait' | 'landscape'>('portrait')
   const [cropOffset, setCropOffset] = useState({ x: 0, y: 0 })
-  const [compare, setCompare] = useState(65)
+  const [compare, setCompare] = useState(50)
   const [quality, setQuality] = useState(92)
   const [format, setFormat] = useState<'jpeg' | 'png'>('jpeg')
   const [profileName, setProfileName] = useState('Xiaomi ZINK · Approximate')
@@ -419,6 +419,7 @@ export default function App() {
                     style={{ clipPath: `inset(0 ${compare}% 0 0)` }}
                   />
                 )}
+                {originalPrintPreview && <div className="compare-divider" style={{ left: `${100 - compare}%` }} />}
                 {activeTab === 'crop' && <div className="crop-grid"><i /><i /><i /><i /></div>}
                 <div className="before-label">ПОСЛЕ</div>
                 {originalPrintPreview && <div className="after-label">ДО</div>}
