@@ -14,6 +14,7 @@ The app runs entirely in the browser. Photos, adjustments and profiles are not u
 - Approximate calibration workflow
 - PWA/offline support
 - Desktop and mobile layouts
+- Translucent panels and touch controls inspired by [Liquid Glass](https://github.com/bilalgursen/liquid-glass)
 
 ## Install on iPhone and use offline
 
