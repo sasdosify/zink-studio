@@ -5,7 +5,22 @@ import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
   base: '/zink-studio/',
+  build: {
+    rollupOptions: {
+      input: 'app.html'
+    }
+  },
   plugins: [
+    {
+      name: 'serve-editor-entry',
+      configureServer(server) {
+        server.middlewares.use((request, _response, next) => {
+          const mutableRequest = request as typeof request & { url?: string }
+          if (mutableRequest.url === '/') mutableRequest.url = '/app.html'
+          next()
+        })
+      }
+    },
     react(),
     tailwindcss(),
     VitePWA({

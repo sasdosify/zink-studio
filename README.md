@@ -35,7 +35,7 @@ The production build is written to `dist/`.
 
 ## Deploy to GitHub Pages
 
-The repository includes a GitHub Actions workflow that builds and publishes `dist/`. The Vite base path is `/zink-studio/`.
+GitHub Pages is currently configured to serve the `main` branch root. `npm run build` therefore generates the production app in `dist/` and copies its static files to the repository root for Pages. The source entrypoint for Vite is `app.html`; `index.html` at the repository root is the generated deployable page. The Vite base path is `/zink-studio/`.
 
 ## Printer specifications
 
