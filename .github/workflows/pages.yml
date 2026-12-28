@@ -1,4 +1,4 @@
-name: Validate ZINK Studio and publish legacy Pages files
+name: Validate ZINK Studio PWA
 
 on:
   push:

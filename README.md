@@ -15,6 +15,12 @@ The app runs entirely in the browser. Photos, adjustments and profiles are not u
 - PWA/offline support
 - Desktop and mobile layouts
 
+## Install on iPhone and use offline
+
+Open the site once while online, then use Chrome's menu to choose **Add to Home Screen**. If your Chrome version does not offer that action, open the same URL in Safari and use **Share → Add to Home Screen**. Launch the new home-screen icon for the app-style, standalone view.
+
+The app shell and processing code are cached by the service worker after the first successful online load, so photo editing can then run offline. Photos stay in memory only and are not retained after the page is closed.
+
 ## Run locally
 
 ```bash

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Aperture, ChevronDown, Download, History, ImagePlus, Info, Languages,
+  Aperture, ChevronDown, Download, ImagePlus, Info, Languages,
   Maximize2, Moon, RotateCcw, RotateCw, SlidersHorizontal, Sun, Undo2, Redo2,
-  Upload, ZoomIn, ZoomOut, Crop, Palette, Printer, Share2, Layers3,
+  Upload, ZoomIn, ZoomOut, Crop, Palette, Printer, Share2, Layers3, Smartphone, X,
 } from 'lucide-react'
 import JSZip from 'jszip'
 import {
@@ -11,6 +11,10 @@ import {
 } from './processing'
 
 type QueueItem = { id: string; name: string; canvas: HTMLCanvasElement; adjustments: Adjustments }
+type InstallPromptEvent = Event & {
+  prompt: () => Promise<void>
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>
+}
 
 const controlGroups: Array<{ title: string; controls: Array<[keyof Adjustments, string, number, number, number]> }> = [
   { title: 'Базовая коррекция', controls: [
@@ -53,11 +57,33 @@ export default function App() {
   const [format, setFormat] = useState<'jpeg' | 'png'>('jpeg')
   const [profileName, setProfileName] = useState('Xiaomi ZINK · Approximate')
   const [calibrationMode, setCalibrationMode] = useState('standard')
+  const [mobilePanelOpen, setMobilePanelOpen] = useState(false)
+  const [installHelpOpen, setInstallHelpOpen] = useState(false)
+  const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
   }, [theme])
+
+  useEffect(() => {
+    const onInstallPrompt = (event: Event) => {
+      event.preventDefault()
+      setInstallPrompt(event as InstallPromptEvent)
+    }
+    window.addEventListener('beforeinstallprompt', onInstallPrompt)
+    return () => window.removeEventListener('beforeinstallprompt', onInstallPrompt)
+  }, [])
+
+  const installApp = async () => {
+    if (!installPrompt) {
+      setInstallHelpOpen(true)
+      return
+    }
+    await installPrompt.prompt()
+    await installPrompt.userChoice
+    setInstallPrompt(null)
+  }
 
   useEffect(() => {
     if (!source) return
@@ -195,6 +221,8 @@ export default function App() {
           <button className="icon-button" onClick={undo} title="Undo"><Undo2 size={17} /></button>
           <button className="icon-button" onClick={redo} title="Redo"><Redo2 size={17} /></button>
           <div className="divider" />
+          <button className="icon-button install-button" onClick={installApp} title="Установить приложение" aria-label="Установить приложение"><Smartphone size={17} /></button>
+          <button className="icon-button mobile-adjust-button" onClick={() => setMobilePanelOpen((open) => !open)} title="Настройки" aria-label="Настройки"><SlidersHorizontal size={17} /></button>
           <button className="icon-button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} title="Theme">
             {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
           </button>
@@ -243,7 +271,7 @@ export default function App() {
             ['calibration', 'Калибровка', Palette],
             ['batch', 'Пакет', Layers3],
           ] as const).map(([tab, label, Icon]) => (
-            <button key={tab} className={activeTab === tab ? 'active' : ''} onClick={() => setActiveTab(tab)}><Icon size={15} />{label}</button>
+            <button key={tab} className={activeTab === tab ? 'active' : ''} onClick={() => { setActiveTab(tab); setMobilePanelOpen(false) }}><Icon size={15} />{label}</button>
           ))}
         </nav>
 
@@ -314,13 +342,17 @@ export default function App() {
         )}
       </main>
 
-      <aside className="right-panel">
+      {mobilePanelOpen && <button className="panel-backdrop" aria-label="Закрыть настройки" onClick={() => setMobilePanelOpen(false)} />}
+      <aside className={mobilePanelOpen ? 'right-panel mobile-open' : 'right-panel'}>
         {activeTab === 'calibration' ? (
           <div className="right-scroll">
+            <div className="mobile-panel-heading"><b>Профиль принтера</b><button className="icon-button" onClick={() => setMobilePanelOpen(false)} aria-label="Закрыть"><X size={18} /></button></div>
             <div className="panel-section"><p className="section-label">Состояние профиля</p><div className="metric-card"><b>Некалиброванный</b><span>Приблизительная эвристика ZINK</span></div></div>
           </div>
         ) : (
           <div className="right-scroll">
+            <div className="mobile-panel-heading"><b>Настройки</b><button className="icon-button" onClick={() => setMobilePanelOpen(false)} aria-label="Закрыть"><X size={18} /></button></div>
+            <label className="mobile-preset">Пресет<select value={preset} onChange={(e) => choosePreset(e.target.value)}>{Object.keys(presets).map((name) => <option key={name}>{name}</option>)}</select></label>
             <div className="histogram-section">
               <div className="histogram-head"><p className="section-label">Гистограмма RGB</p><span>{source ? `${source.width} × ${source.height}` : '—'}</span></div>
               <div className="histogram">{histogramBars.filter((_, i) => i % 2 === 0).map(({ i, h }) => <i key={i} style={{ height: `${h}%` }} />)}</div>
@@ -356,6 +388,22 @@ export default function App() {
         <span className="status-profile"><i />{profileName}</span>
         <span className="memory-status"><b>Local only</b></span>
       </footer>
+
+      {installHelpOpen && (
+        <div className="install-overlay" role="presentation" onClick={() => setInstallHelpOpen(false)}>
+          <section className="install-dialog" role="dialog" aria-modal="true" aria-labelledby="install-title" onClick={(event) => event.stopPropagation()}>
+            <div className="install-dialog-head"><div className="brand-mark"><Aperture size={19} /></div><button className="icon-button" onClick={() => setInstallHelpOpen(false)} aria-label="Закрыть"><X size={18} /></button></div>
+            <h2 id="install-title">ZINK Studio на вашем устройстве</h2>
+            <p>Добавьте приложение на экран «Домой», чтобы открывать его отдельным окном.</p>
+            <ol>
+              <li>В Chrome на iPhone откройте меню <b>⋯</b> и выберите <b>«Добавить на главный экран»</b>. Если пункта нет, откройте эту страницу в Safari и нажмите <b>Поделиться → На экран «Домой»</b>.</li>
+              <li>Сначала откройте приложение с интернетом — после загрузки интерфейс и обработчик сохранятся для работы офлайн.</li>
+            </ol>
+            <p className="install-note">Фотографии обрабатываются на устройстве и не сохраняются после закрытия страницы.</p>
+            <button className="primary-button full" onClick={() => setInstallHelpOpen(false)}>Понятно</button>
+          </section>
+        </div>
+      )}
     </div>
   )
 }
