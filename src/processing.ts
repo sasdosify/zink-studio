@@ -21,6 +21,29 @@ export const defaultAdjustments: Adjustments = {
   blacks: 0, whites: 0, sharpness: 0, zink: 55,
 }
 
+export const PRINT_MEDIA = {
+  widthInches: 2,
+  heightInches: 3,
+  widthMm: 50.8,
+  heightMm: 76.2,
+  hardwareDpi: '313 × 400 (предварительно)',
+  targetPpi: 313,
+} as const
+
+export function printTarget(orientation: 'portrait' | 'landscape') {
+  const width = Math.round(PRINT_MEDIA.widthInches * PRINT_MEDIA.targetPpi)
+  const height = Math.round(PRINT_MEDIA.heightInches * PRINT_MEDIA.targetPpi)
+  return orientation === 'portrait'
+    ? { width, height }
+    : { width: height, height: width }
+}
+
+export function autoPrintOrientation(width: number, height: number): 'portrait' | 'landscape' {
+  const aspect = width / height
+  const cropLoss = (target: number) => 1 - Math.min(aspect / target, target / aspect)
+  return cropLoss(2 / 3) <= cropLoss(3 / 2) ? 'portrait' : 'landscape'
+}
+
 export const presets: Record<string, Partial<Adjustments>> = {
   'Auto Optimize': { exposure: 0.08, contrast: 8, shadows: 10, highlights: -8, saturation: 4, vibrance: 8, sharpness: 8, zink: 55 },
   Natural: { contrast: 4, saturation: -2, vibrance: 4, highlights: -4, zink: 35 },
@@ -122,9 +145,9 @@ export function cropCanvas(
   orientation: 'portrait' | 'landscape',
 ): HTMLCanvasElement {
   const output = document.createElement('canvas')
-  const ratio = orientation === 'portrait' ? 2 / 3 : 3 / 2
-  output.width = orientation === 'portrait' ? 1200 : 1800
-  output.height = orientation === 'portrait' ? 1800 : 1200
+  const target = printTarget(orientation)
+  output.width = target.width
+  output.height = target.height
   const ctx = output.getContext('2d')
   if (!ctx) return output
   const boxWidth = output.width
@@ -136,9 +159,11 @@ export function cropCanvas(
     dh = boxHeight * zoom
     dw = dh * sourceRatio
   }
+  const safeOffsetX = Math.max(-Math.max(0, (dw - boxWidth) / 2), Math.min(offsetX, Math.max(0, (dw - boxWidth) / 2)))
+  const safeOffsetY = Math.max(-Math.max(0, (dh - boxHeight) / 2), Math.min(offsetY, Math.max(0, (dh - boxHeight) / 2)))
   ctx.fillStyle = '#101214'
   ctx.fillRect(0, 0, output.width, output.height)
-  ctx.drawImage(source, (boxWidth - dw) / 2 + offsetX, (boxHeight - dh) / 2 + offsetY, dw, dh)
+  ctx.drawImage(source, (boxWidth - dw) / 2 + safeOffsetX, (boxHeight - dh) / 2 + safeOffsetY, dw, dh)
   return output
 }
 

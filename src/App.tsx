@@ -1,16 +1,22 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import {
   Aperture, ChevronDown, Download, ImagePlus, Info, Languages,
-  Maximize2, Moon, RotateCcw, RotateCw, SlidersHorizontal, Sun, Undo2, Redo2,
+  Moon, RotateCcw, SlidersHorizontal, Sun, Undo2, Redo2,
   Upload, ZoomIn, ZoomOut, Crop, Palette, Printer, Share2, Layers3, Smartphone, X,
 } from 'lucide-react'
 import JSZip from 'jszip'
 import {
-  applyPreset, cropCanvas, defaultAdjustments, downloadCanvas, histogram,
-  presets, processImage, type Adjustments,
+  applyPreset, autoPrintOrientation, cropCanvas, defaultAdjustments, downloadCanvas, histogram,
+  presets, processImage, printTarget, PRINT_MEDIA, type Adjustments,
 } from './processing'
 
-type QueueItem = { id: string; name: string; canvas: HTMLCanvasElement; adjustments: Adjustments }
+type QueueItem = {
+  id: string
+  name: string
+  canvas: HTMLCanvasElement
+  adjustments: Adjustments
+  orientation: 'portrait' | 'landscape'
+}
 type InstallPromptEvent = Event & {
   prompt: () => Promise<void>
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>
@@ -38,20 +44,23 @@ function appIcon(name: string) {
   return name === 'zink' ? <Aperture size={17} /> : <Palette size={17} />
 }
 
+const initialAutoAdjustments = applyPreset(defaultAdjustments, presets['Auto Optimize'])
+
 export default function App() {
   const [language, setLanguage] = useState<'ru' | 'en'>('ru')
   const [theme, setTheme] = useState<'dark' | 'light'>('dark')
   const [activeTab, setActiveTab] = useState<'edit' | 'crop' | 'calibration' | 'batch'>('edit')
-  const [preset, setPreset] = useState('Natural')
-  const [adjustments, setAdjustments] = useState<Adjustments>(defaultAdjustments)
+  const [preset, setPreset] = useState('Auto Optimize')
+  const [adjustments, setAdjustments] = useState<Adjustments>(initialAutoAdjustments)
   const [source, setSource] = useState<HTMLCanvasElement | null>(null)
   const [preview, setPreview] = useState<HTMLCanvasElement | null>(null)
   const [queue, setQueue] = useState<QueueItem[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [history, setHistory] = useState<Adjustments[]>([defaultAdjustments])
-  const [historyIndex, setHistoryIndex] = useState(0)
+  const [history, setHistory] = useState<Adjustments[]>([defaultAdjustments, initialAutoAdjustments])
+  const [historyIndex, setHistoryIndex] = useState(1)
   const [zoom, setZoom] = useState(1)
   const [orientation, setOrientation] = useState<'portrait' | 'landscape'>('portrait')
+  const [cropOffset, setCropOffset] = useState({ x: 0, y: 0 })
   const [compare, setCompare] = useState(65)
   const [quality, setQuality] = useState(92)
   const [format, setFormat] = useState<'jpeg' | 'png'>('jpeg')
@@ -61,6 +70,7 @@ export default function App() {
   const [installHelpOpen, setInstallHelpOpen] = useState(false)
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  const dragRef = useRef<{ pointerId: number; x: number; y: number } | null>(null)
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -96,6 +106,14 @@ export default function App() {
   }, [source, adjustments])
 
   const histogramData = useMemo(() => preview ? histogram(preview) : new Array(256).fill(0), [preview])
+  const printPreview = useMemo(
+    () => preview ? cropCanvas(preview, zoom, cropOffset.x, cropOffset.y, orientation) : null,
+    [preview, zoom, cropOffset, orientation],
+  )
+  const originalPrintPreview = useMemo(
+    () => source ? cropCanvas(source, zoom, cropOffset.x, cropOffset.y, orientation) : null,
+    [source, zoom, cropOffset, orientation],
+  )
 
   const commitAdjustments = useCallback((next: Adjustments) => {
     setAdjustments(next)
@@ -131,8 +149,44 @@ export default function App() {
     commitAdjustments(defaultAdjustments)
   }
 
+  const resetCrop = () => {
+    setZoom(1)
+    setCropOffset({ x: 0, y: 0 })
+  }
+
+  const selectOrientation = (next: 'portrait' | 'landscape') => {
+    setOrientation(next)
+    setCropOffset({ x: 0, y: 0 })
+    if (selectedId) {
+      setQueue((items) => items.map((item) => item.id === selectedId ? { ...item, orientation: next } : item))
+    }
+  }
+
+  const startCropDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (activeTab !== 'crop') return
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    dragRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY }
+  }
+
+  const moveCrop = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    const bounds = event.currentTarget.getBoundingClientRect()
+    const target = printTarget(orientation)
+    const deltaX = (event.clientX - drag.x) * target.width / bounds.width
+    const deltaY = (event.clientY - drag.y) * target.height / bounds.height
+    setCropOffset((offset) => ({ x: offset.x + deltaX, y: offset.y + deltaY }))
+    dragRef.current = { ...drag, x: event.clientX, y: event.clientY }
+  }
+
+  const endCropDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (dragRef.current?.pointerId === event.pointerId) dragRef.current = null
+  }
+
   const loadFiles = useCallback(async (files: FileList | File[]) => {
     const items: QueueItem[] = []
+    const autoAdjustments = applyPreset(defaultAdjustments, presets['Auto Optimize'])
     for (const file of Array.from(files)) {
       if (!file.type.startsWith('image/')) continue
       const url = URL.createObjectURL(file)
@@ -148,25 +202,37 @@ export default function App() {
       const ctx = canvas.getContext('2d')
       ctx?.drawImage(image, 0, 0)
       URL.revokeObjectURL(url)
-      const item = { id: crypto.randomUUID(), name: file.name, canvas, adjustments: { ...adjustments } }
+      const item = {
+        id: crypto.randomUUID(),
+        name: file.name,
+        canvas,
+        adjustments: { ...autoAdjustments },
+        orientation: autoPrintOrientation(canvas.width, canvas.height),
+      }
       items.push(item)
     }
     if (!items.length) return
     setQueue((old) => [...old, ...items])
     setSelectedId(items[0].id)
     setSource(items[0].canvas)
-  }, [adjustments])
+    setPreset('Auto Optimize')
+    setAdjustments(autoAdjustments)
+    setHistory([defaultAdjustments, autoAdjustments])
+    setHistoryIndex(1)
+    setOrientation(items[0].orientation)
+    resetCrop()
+  }, [])
 
   const exportOne = () => {
     if (!preview) return
-    const output = cropCanvas(preview, zoom, 0, 0, orientation)
+    const output = cropCanvas(preview, zoom, cropOffset.x, cropOffset.y, orientation)
     downloadCanvas(output, `zink-studio-${Date.now()}.${format === 'jpeg' ? 'jpg' : 'png'}`, format === 'jpeg')
   }
 
   const exportFullResolution = () => {
     if (!source) return
     const processed = processImage(source, adjustments)
-    const output = cropCanvas(processed, zoom, 0, 0, orientation)
+    const output = cropCanvas(processed, zoom, cropOffset.x, cropOffset.y, orientation)
     downloadCanvas(output, `zink-studio-print-${Date.now()}.${format === 'jpeg' ? 'jpg' : 'png'}`, format === 'jpeg')
   }
 
@@ -175,7 +241,7 @@ export default function App() {
     const zip = new JSZip()
     for (const item of queue) {
       const processed = processImage(item.canvas, item.adjustments)
-      const output = cropCanvas(processed, 1, 0, 0, orientation)
+      const output = cropCanvas(processed, 1, 0, 0, item.orientation)
       const blob = await new Promise<Blob>((resolve) => output.toBlob((b) => resolve(b ?? new Blob()), 'image/jpeg', quality / 100))
       zip.file(`${item.name.replace(/\.[^.]+$/, '')}-zink.jpg`, blob)
     }
@@ -190,7 +256,7 @@ export default function App() {
 
   const share = async () => {
     if (!preview) return
-    const output = cropCanvas(preview, zoom, 0, 0, orientation)
+    const output = cropCanvas(preview, zoom, cropOffset.x, cropOffset.y, orientation)
     const blob = await new Promise<Blob>((resolve) => output.toBlob((b) => resolve(b ?? new Blob()), 'image/jpeg', quality / 100))
     const file = new File([blob], 'zink-studio.jpg', { type: 'image/jpeg' })
     if (navigator.share && navigator.canShare?.({ files: [file] })) {
@@ -209,9 +275,12 @@ export default function App() {
   }, [histogramData])
 
   const effectivePpi = source
-    ? Math.round(Math.min(source.width / (orientation === 'portrait' ? 50.8 : 76.2) * 25.4,
-      source.height / (orientation === 'portrait' ? 76.2 : 50.8) * 25.4))
+    ? Math.round(Math.min(
+      source.width / (orientation === 'portrait' ? PRINT_MEDIA.widthInches : PRINT_MEDIA.heightInches),
+      source.height / (orientation === 'portrait' ? PRINT_MEDIA.heightInches : PRINT_MEDIA.widthInches),
+    ))
     : 0
+  const targetPixels = printTarget(orientation)
 
   return (
     <div className="app-shell">
@@ -222,7 +291,7 @@ export default function App() {
           <button className="icon-button" onClick={redo} title="Redo"><Redo2 size={17} /></button>
           <div className="divider" />
           <button className="icon-button install-button" onClick={installApp} title="Установить приложение" aria-label="Установить приложение"><Smartphone size={17} /></button>
-          <button className="icon-button mobile-adjust-button" onClick={() => setMobilePanelOpen((open) => !open)} title="Настройки" aria-label="Настройки"><SlidersHorizontal size={17} /></button>
+          <button className="icon-button mobile-adjust-button" onClick={() => setMobilePanelOpen((open) => !open)} title="Коррекция: экспозиция, цвет и детализация" aria-label="Настройки коррекции"><SlidersHorizontal size={17} /></button>
           <button className="icon-button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} title="Theme">
             {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
           </button>
@@ -255,7 +324,13 @@ export default function App() {
           <div className="panel-section queue">
             <p className="section-label">Очередь · {queue.length}</p>
             {queue.map((item) => (
-              <button key={item.id} className={selectedId === item.id ? 'queue-item active' : 'queue-item'} onClick={() => { setSelectedId(item.id); setSource(item.canvas); setAdjustments(item.adjustments) }}>
+              <button key={item.id} className={selectedId === item.id ? 'queue-item active' : 'queue-item'} onClick={() => {
+                setSelectedId(item.id)
+                setSource(item.canvas)
+                setAdjustments(item.adjustments)
+                setOrientation(item.orientation)
+                resetCrop()
+              }}>
                 <span className="queue-thumb" /> <span>{item.name}</span>
               </button>
             ))}
@@ -271,7 +346,10 @@ export default function App() {
             ['calibration', 'Калибровка', Palette],
             ['batch', 'Пакет', Layers3],
           ] as const).map(([tab, label, Icon]) => (
-            <button key={tab} className={activeTab === tab ? 'active' : ''} onClick={() => { setActiveTab(tab); setMobilePanelOpen(false) }}><Icon size={15} />{label}</button>
+            <button key={tab} className={activeTab === tab ? 'active' : ''} onClick={() => {
+              setActiveTab(tab)
+              setMobilePanelOpen(tab === 'edit' && window.matchMedia('(max-width: 900px)').matches)
+            }}><Icon size={15} />{label}</button>
           ))}
         </nav>
 
@@ -298,22 +376,52 @@ export default function App() {
             <div className="calibration-note"><Info size={16} /><span>Профиль является приблизительным до реальных измерений. Камера телефона без калибровки не заменяет сканер или колориметр.</span></div>
           </section>
         ) : (
-          <section className="preview-stage">
-            {preview ? (
-              <div className="preview-frame" style={{ aspectRatio: orientation === 'portrait' ? '2 / 3' : '3 / 2' }}>
+          <section className={source ? 'preview-stage print-ready' : 'preview-stage'}>
+            {source && (
+              <div className="print-ready-badge">
+                <b>Автоподготовка · {orientation === 'portrait' ? '2 × 3″' : '3 × 2″'}</b>
+                <span>{targetPixels.width} × {targetPixels.height} px · {effectivePpi || PRINT_MEDIA.targetPpi} PPI</span>
+                <small>Номинально {PRINT_MEDIA.hardwareDpi} DPI; Xiaomi Home может изменить размер</small>
+              </div>
+            )}
+            {printPreview ? (
+              <div
+                className={activeTab === 'crop' ? 'preview-frame crop-active' : 'preview-frame'}
+                style={{ aspectRatio: orientation === 'portrait' ? '2 / 3' : '3 / 2' }}
+                title={activeTab === 'crop' ? 'Перетащите фото, чтобы изменить кадр' : undefined}
+                onPointerDown={startCropDrag}
+                onPointerMove={moveCrop}
+                onPointerUp={endCropDrag}
+                onPointerCancel={endCropDrag}
+              >
                 <canvas
                   ref={(node) => {
                     if (node) {
                       const ctx = node.getContext('2d')
-                      node.width = preview.width
-                      node.height = preview.height
-                      ctx?.drawImage(preview, 0, 0)
+                      node.width = printPreview.width
+                      node.height = printPreview.height
+                      ctx?.drawImage(printPreview, 0, 0)
                     }
                   }}
                   className="preview-canvas"
                 />
+                {originalPrintPreview && (
+                  <canvas
+                    ref={(node) => {
+                      if (node) {
+                        const ctx = node.getContext('2d')
+                        node.width = originalPrintPreview.width
+                        node.height = originalPrintPreview.height
+                        ctx?.drawImage(originalPrintPreview, 0, 0)
+                      }
+                    }}
+                    className="preview-canvas original-layer"
+                    style={{ clipPath: `inset(0 ${compare}% 0 0)` }}
+                  />
+                )}
                 {activeTab === 'crop' && <div className="crop-grid"><i /><i /><i /><i /></div>}
                 <div className="before-label">ПОСЛЕ</div>
+                {originalPrintPreview && <div className="after-label">ДО</div>}
               </div>
             ) : (
               <div className="empty-preview">
@@ -328,14 +436,15 @@ export default function App() {
                 <span>До</span><input aria-label="Сравнение" type="range" min="0" max="100" value={compare} onChange={(e) => setCompare(Number(e.target.value))} /><span>После</span>
               </div>
             )}
+            {source && activeTab === 'crop' && <span className="crop-instruction">Перетащите фото · ползунок — масштаб</span>}
             {preview && activeTab === 'crop' && (
               <div className="crop-controls">
-                <button className={orientation === 'portrait' ? 'active' : ''} onClick={() => setOrientation('portrait')}>2 × 3</button>
-                <button className={orientation === 'landscape' ? 'active' : ''} onClick={() => setOrientation('landscape')}>3 × 2</button>
+                <button className={orientation === 'portrait' ? 'active' : ''} onClick={() => selectOrientation('portrait')}>2 × 3</button>
+                <button className={orientation === 'landscape' ? 'active' : ''} onClick={() => selectOrientation('landscape')}>3 × 2</button>
                 <button onClick={() => setZoom(Math.max(1, zoom - 0.1))}><ZoomOut size={16} /></button>
                 <input aria-label="Масштаб кадрирования" type="range" min="1" max="2.5" step="0.05" value={zoom} onChange={(e) => setZoom(Number(e.target.value))} />
                 <button onClick={() => setZoom(Math.min(2.5, zoom + 0.1))}><ZoomIn size={16} /></button>
-                <button onClick={() => setOrientation(orientation === 'portrait' ? 'landscape' : 'portrait')}><RotateCw size={16} /></button>
+                <button onClick={resetCrop} aria-label="Сбросить кадр" title="Вернуть исходное кадрирование"><RotateCcw size={16} /></button>
               </div>
             )}
           </section>
@@ -383,7 +492,9 @@ export default function App() {
 
       <footer className="statusbar">
         <span><b>{source ? `${source.width} × ${source.height}` : 'Нет изображения'}</b></span>
-        <span>50,8 × 76,2 мм</span>
+        <span>{orientation === 'portrait'
+          ? `${PRINT_MEDIA.widthMm} × ${PRINT_MEDIA.heightMm} мм`
+          : `${PRINT_MEDIA.heightMm} × ${PRINT_MEDIA.widthMm} мм`}</span>
         <span>{effectivePpi ? `${effectivePpi} эффективный PPI` : '— PPI'}</span>
         <span className="status-profile"><i />{profileName}</span>
         <span className="memory-status"><b>Local only</b></span>

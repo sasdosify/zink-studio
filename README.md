@@ -21,6 +21,8 @@ Open the site once while online, then use Chrome's menu to choose **Add to Home 
 
 The app shell and processing code are cached by the service worker after the first successful online load, so photo editing can then run offline. Photos stay in memory only and are not retained after the page is closed.
 
+Every imported photo starts in Auto Optimize and is automatically set to portrait or landscape based on which orientation crops less. The initial crop is centered, can be repositioned by touch, and always preserves the paper's 2:3 physical aspect. Export is 626 × 939 pixels in portrait or 939 × 626 in landscape, nominally 313 PPI with square pixels. The preliminary 313 × 400 DPI printer figure is shown separately; it is not asserted as a verified native image raster, and Xiaomi Home may resample the exported image.
+
 ## Run locally
 
 ```bash
